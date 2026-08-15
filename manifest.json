@@ -1,0 +1,19 @@
+{
+  "name": "Zettelkasten",
+  "short_name": "Zettelkasten",
+  "description": "Notizen unterwegs erfassen, kategorisieren und als Wochenbericht (Markdown) exportieren",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f2ea",
+  "theme_color": "#9c6644",
+  "lang": "de",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
