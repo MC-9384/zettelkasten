@@ -34,7 +34,7 @@ label{display:block;font-size:.8rem;color:var(--muted);margin:10px 0 4px;font-we
 input[type=text],textarea{
   width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;
   background:var(--bg);color:var(--text);font-size:1rem;font-family:inherit}
-textarea{min-height:110px;resize:vertical}
+textarea{min-height:100px;resize:vertical}
 button{font-family:inherit;cursor:pointer}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 16px;border:none;
   border-radius:11px;font-size:.95rem;font-weight:600;background:var(--accent);color:#fff}
@@ -42,20 +42,24 @@ button{font-family:inherit;cursor:pointer}
 .btn.ghost{background:transparent;border:1px solid var(--border);color:var(--text)}
 .btn.danger{background:transparent;border:1px solid var(--border);color:var(--red)}
 .btn.wide{width:100%;margin-top:10px}
-.btn.small{padding:7px 11px;font-size:.82rem;border-radius:9px}
 .btn:disabled{opacity:.45;cursor:default}
-/* Kategorie-Chips */
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* Chips */
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{padding:8px 13px;border-radius:20px;border:1px solid var(--border);background:var(--card);
   color:var(--text);font-size:.88rem;font-weight:600}
 .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip.type{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+.chip.type.on{background:var(--accent);color:#fff}
 /* Notiz-Liste */
 .day{margin:16px 2px 8px;font-size:.85rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .note{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--border);
   border-radius:14px;padding:12px 14px;margin-bottom:10px;color:var(--text)}
-.note .top{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:.8rem;color:var(--muted)}
+.note .top{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:.8rem;color:var(--muted);flex-wrap:wrap}
 .note .top .cat{font-weight:700;color:var(--accent)}
 .note .top .exp{margin-left:auto;color:var(--green);font-weight:700}
+.note .ttl{display:block;font-weight:700;margin-bottom:3px;font-size:.95rem}
+.note .srcl{display:block;font-size:.8rem;color:var(--muted);margin-bottom:4px;font-style:italic}
 .note .txt{white-space:pre-wrap;font-size:.95rem;line-height:1.45}
 /* Wochen-Navigation */
 .wnav{display:flex;align-items:center;gap:8px}
@@ -68,7 +72,7 @@ button{font-family:inherit;cursor:pointer}
 .statrow:last-child{border-bottom:none}
 pre.preview{white-space:pre-wrap;font-size:.8rem;line-height:1.5;font-family:ui-monospace,Consolas,monospace;
   background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px;margin-top:10px;max-height:320px;overflow:auto}
-/* Kategorien-Verwaltung */
+/* Verwaltung */
 .catrow{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)}
 .catrow:last-child{border-bottom:none}
 .catrow .nm{flex:1;font-weight:600}
@@ -120,28 +124,53 @@ const DEFAULT_CATS = [
   { id:"urlaub",     emoji:"🧳",  name:"Urlaub & Ausflüge" },
   { id:"sonstiges",  emoji:"📝",  name:"Sonstiges" }
 ];
+const DEFAULT_PROJECTS = ["3D-Druck","Familie","Handball","Haus & Garten","Podcast mit Freunden"]
+  .map((n,i)=>({ id:"p"+i, name:n }));
+/* Notiztypen nach Luhmann/Ahrens */
+const TYPES = [
+  { id:"fleeting", emoji:"⚡", name:"Flüchtig" },
+  { id:"project",  emoji:"📁", name:"Projekt" },
+  { id:"idea",     emoji:"💡", name:"Idee" },
+  { id:"lit",      emoji:"📚", name:"Lektüre" }
+];
+const FENCE = "```";
 
 let state = load();
 function load(){
+  let s = null;
   try{
     const raw = localStorage.getItem(KEY);
-    if(raw){
-      const s = JSON.parse(raw);
-      if(Array.isArray(s.cats) && Array.isArray(s.notes)) return s;
-    }
+    if(raw) s = JSON.parse(raw);
   }catch(e){}
-  return { cats: structuredClone(DEFAULT_CATS), notes: [], lastCat: "sonstiges" };
+  if(!s || !Array.isArray(s.cats) || !Array.isArray(s.notes))
+    s = { cats: structuredClone(DEFAULT_CATS), notes: [], lastCat: "sonstiges" };
+  /* Migration v1 → v2: Notiztypen & Projekte */
+  if(!Array.isArray(s.projects)) s.projects = structuredClone(DEFAULT_PROJECTS);
+  if(!s.lastSrc) s.lastSrc = { autor:"", titel:"", jahr:"", stelle:"" };
+  if(!s.lastProject) s.lastProject = s.projects.length ? s.projects[0].id : null;
+  s.notes.forEach(n=>{ if(!n.type) n.type = "fleeting"; });
+  return s;
 }
 function save(){ localStorage.setItem(KEY, JSON.stringify(state)); }
 
 /* ---------- Helfer ---------- */
 const $ = (sel) => document.querySelector(sel);
 const WD = ["So","Mo","Di","Mi","Do","Fr","Sa"];
-function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 function fmtDate(ts){ const d=new Date(ts); return String(d.getDate()).padStart(2,"0")+"."+String(d.getMonth()+1).padStart(2,"0")+"."+d.getFullYear(); }
 function fmtTime(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
 function dayKey(ts){ const d=new Date(ts); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function catOf(id){ return state.cats.find(c=>c.id===id) || { id:"?", emoji:"❓", name:"Unbekannt" }; }
+function typeOf(id){ return TYPES.find(t=>t.id===id) || TYPES[0]; }
+function projName(id){ const p = state.projects.find(x=>x.id===id); return p ? p.name : null; }
+function srcLabel(src){
+  if(!src) return "";
+  let s = src.autor || "";
+  if(src.jahr) s += (s?" ":"")+"("+src.jahr+")";
+  if(src.titel) s += (s?": ":"")+src.titel;
+  if(src.stelle) s += ", "+src.stelle;
+  return s;
+}
 function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(t._tm); t._tm=setTimeout(()=>t.classList.remove("show"),2200); }
 
 /* ISO-Woche (Montag als Wochenstart) */
@@ -159,10 +188,91 @@ function isoWeek(d){
   return { week: 1 + Math.round(((x-jan4)/86400000 - 3 + ((jan4.getUTCDay()+6)%7))/7), year: x.getUTCFullYear() };
 }
 
+/* ---------- Typ-Editor (Erfassen + Bearbeiten) ---------- */
+/* Rendert Typ-Chips + typabhängige Felder in einen Container.
+   init = {type, project, title, src}; liefert get() mit Validierung (null bei Fehler). */
+function mountTypeEditor(host, init){
+  const cur = {
+    type: init.type || "fleeting",
+    project: init.project || state.lastProject,
+    title: init.title || "",
+    src: Object.assign({ autor:"", titel:"", jahr:"", stelle:"" }, init.src || {})
+  };
+  host.innerHTML = `<div class="chips" data-tchips></div><div data-tfields></div>`;
+  const chipsEl = host.querySelector("[data-tchips]");
+  const fieldsEl = host.querySelector("[data-tfields]");
+
+  function syncInputs(){
+    const t = fieldsEl.querySelector("[data-f=title]");
+    if(t) cur.title = t.value;
+    ["autor","titel","jahr","stelle"].forEach(k=>{
+      const el = fieldsEl.querySelector("[data-f=src-"+k+"]");
+      if(el) cur.src[k] = el.value;
+    });
+  }
+  function renderFields(){
+    if(cur.type==="project"){
+      let chips = state.projects.map(p=>
+        `<button class="chip ${cur.project===p.id?"on":""}" data-p="${p.id}">📁 ${esc(p.name)}</button>`).join("");
+      fieldsEl.innerHTML = `<label>Projekt</label><div class="chips">${chips || '<span class="muted">Keine Projekte angelegt – unter „Mehr" hinzufügen.</span>'}</div>`;
+      fieldsEl.querySelectorAll("[data-p]").forEach(b=>b.addEventListener("click", ()=>{
+        cur.project = b.dataset.p;
+        fieldsEl.querySelectorAll("[data-p]").forEach(x=>x.classList.toggle("on", x.dataset.p===cur.project));
+      }));
+    } else if(cur.type==="idea"){
+      fieldsEl.innerHTML = `<label>Titel der Idee *</label>
+        <input type="text" data-f="title" value="${esc(cur.title)}" placeholder="z.B. Kreatives Aufwärmen mit Zonenspielen">`;
+    } else if(cur.type==="lit"){
+      fieldsEl.innerHTML = `
+        <label>Titel / Quelle *</label>
+        <input type="text" data-f="src-titel" value="${esc(cur.src.titel)}" placeholder="z.B. Das Zettelkasten-Prinzip">
+        <div class="row2">
+          <div><label>Autor</label><input type="text" data-f="src-autor" value="${esc(cur.src.autor)}" placeholder="z.B. Ahrens"></div>
+          <div><label>Jahr</label><input type="text" data-f="src-jahr" value="${esc(cur.src.jahr)}" placeholder="z.B. 2017"></div>
+        </div>
+        <label>Seite / Kapitel</label>
+        <input type="text" data-f="src-stelle" value="${esc(cur.src.stelle)}" placeholder="z.B. S. 42 oder Kap. 3">`;
+    } else {
+      fieldsEl.innerHTML = "";
+    }
+  }
+  TYPES.forEach(t=>{
+    const b = document.createElement("button");
+    b.className = "chip type" + (cur.type===t.id ? " on" : "");
+    b.textContent = t.emoji+" "+t.name;
+    b.addEventListener("click", ()=>{
+      syncInputs();
+      cur.type = t.id;
+      chipsEl.querySelectorAll(".chip").forEach(x=>x.classList.remove("on"));
+      b.classList.add("on");
+      renderFields();
+    });
+    chipsEl.appendChild(b);
+  });
+  renderFields();
+
+  return { get(){
+    syncInputs();
+    if(cur.type==="idea" && !cur.title.trim()){ toast("Bitte einen Titel für die Idee eingeben"); return null; }
+    if(cur.type==="lit" && !cur.src.titel.trim()){ toast("Bitte Titel/Quelle angeben"); return null; }
+    if(cur.type==="project" && !cur.project){ toast("Bitte ein Projekt wählen"); return null; }
+    return {
+      type: cur.type,
+      project: cur.type==="project" ? cur.project : null,
+      title: cur.type==="idea" ? cur.title.trim() : null,
+      src: cur.type==="lit" ? {
+        autor: cur.src.autor.trim(), titel: cur.src.titel.trim(),
+        jahr: cur.src.jahr.trim(), stelle: cur.src.stelle.trim()
+      } : null
+    };
+  }};
+}
+
 /* ---------- Navigation ---------- */
 let view = "capture";
 let exportWeekStart = weekStart(new Date());
 let noteFilter = "all";
+let typeFilter = "all";
 
 document.querySelectorAll("#nav button").forEach(b=>{
   b.addEventListener("click", ()=>{ view=b.dataset.v; render(); });
@@ -183,11 +293,15 @@ function renderCapture(){
     <div class="card">
       <label>Neue Notiz</label>
       <textarea id="capText" placeholder="Gedanke, Idee, Beobachtung …" autofocus></textarea>
-      <label>Kategorie</label>
+      <label>Art der Notiz</label>
+      <div id="capType"></div>
+      <label>Kategorie (Bereich)</label>
       <div class="chips" id="capChips"></div>
       <button class="btn wide" id="capSave">💾 Notiz speichern</button>
     </div>
     <p class="muted" style="text-align:center">${today} Notiz${today===1?"":"en"} heute · ${state.notes.length} insgesamt</p>`;
+  /* Typ startet immer bei „Flüchtig"; letzte Quelle & letztes Projekt bleiben vorbelegt */
+  const typeEd = mountTypeEditor($("#capType"), { type:"fleeting", project:state.lastProject, src:state.lastSrc });
   const chips = $("#capChips");
   state.cats.forEach(c=>{
     const b = document.createElement("button");
@@ -203,11 +317,17 @@ function renderCapture(){
   $("#capSave").addEventListener("click", ()=>{
     const txt = $("#capText").value.trim();
     if(!txt){ toast("Bitte erst etwas schreiben"); return; }
+    const tf = typeEd.get();
+    if(!tf) return;
     if(!state.cats.some(c=>c.id===state.lastCat)) state.lastCat = state.cats[0].id;
-    state.notes.push({ id: Date.now()+"-"+Math.random().toString(36).slice(2,7), text: txt, cat: state.lastCat, ts: Date.now(), exportedAt: null });
+    state.notes.push(Object.assign({
+      id: Date.now()+"-"+Math.random().toString(36).slice(2,7),
+      text: txt, cat: state.lastCat, ts: Date.now(), exportedAt: null
+    }, tf));
+    if(tf.src) state.lastSrc = Object.assign({}, tf.src);
+    if(tf.project) state.lastProject = tf.project;
     save();
-    $("#capText").value = "";
-    toast("Notiz gespeichert ✓");
+    toast(typeOf(tf.type).emoji+" Notiz gespeichert ✓");
     render();
   });
 }
@@ -215,11 +335,13 @@ function renderCapture(){
 /* ---------- Notizen ---------- */
 function renderNotes(){
   const m = $("#main");
-  let html = `<div class="chips" id="noteChips" style="margin-bottom:6px"></div>`;
+  let html = `<div class="chips" id="typeChips" style="margin-bottom:8px"></div>
+    <div class="chips" id="noteChips" style="margin-bottom:6px"></div>`;
   const notes = state.notes
     .filter(n=>noteFilter==="all" || n.cat===noteFilter)
+    .filter(n=>typeFilter==="all" || n.type===typeFilter)
     .sort((a,b)=>b.ts-a.ts);
-  if(!notes.length) html += `<p class="muted" style="text-align:center;margin-top:30px">Noch keine Notizen${noteFilter!=="all"?" in dieser Kategorie":""}.</p>`;
+  if(!notes.length) html += `<p class="muted" style="text-align:center;margin-top:30px">Keine Notizen mit diesem Filter.</p>`;
   let lastDay = "";
   notes.forEach(n=>{
     const dk = dayKey(n.ts);
@@ -229,13 +351,25 @@ function renderNotes(){
       const lbl = dk===today ? "Heute" : dk===yest ? "Gestern" : WD[new Date(n.ts).getDay()]+", "+fmtDate(n.ts);
       html += `<div class="day">${lbl}</div>`;
     }
-    const c = catOf(n.cat);
+    const c = catOf(n.cat), t = typeOf(n.type);
+    let meta = t.emoji+" "+t.name;
+    if(n.type==="project" && projName(n.project)) meta = "📁 "+esc(projName(n.project));
     html += `<button class="note" data-id="${n.id}">
-      <span class="top"><span class="cat">${c.emoji} ${esc(c.name)}</span><span>${fmtTime(n.ts)} Uhr</span>${n.exportedAt?'<span class="exp">✓ exportiert</span>':""}</span>
+      <span class="top"><span>${meta}</span><span class="cat">${c.emoji} ${esc(c.name)}</span><span>${fmtTime(n.ts)} Uhr</span>${n.exportedAt?'<span class="exp">✓</span>':""}</span>
+      ${n.type==="idea" && n.title ? `<span class="ttl">💡 ${esc(n.title)}</span>` : ""}
+      ${n.type==="lit" && n.src ? `<span class="srcl">📚 ${esc(srcLabel(n.src))}</span>` : ""}
       <span class="txt">${esc(n.text)}</span>
     </button>`;
   });
   m.innerHTML = html;
+  const tchips = $("#typeChips");
+  [{id:"all",emoji:"🔎",name:"Alle Arten"}, ...TYPES].forEach(t=>{
+    const b = document.createElement("button");
+    b.className = "chip type" + (typeFilter===t.id ? " on" : "");
+    b.textContent = t.emoji+" "+t.name;
+    b.addEventListener("click", ()=>{ typeFilter=t.id; render(); });
+    tchips.appendChild(b);
+  });
   const chips = $("#noteChips");
   [{id:"all",emoji:"🔎",name:"Alle"}, ...state.cats].forEach(c=>{
     const b = document.createElement("button");
@@ -257,12 +391,15 @@ function editNote(id){
     <p class="muted">${WD[new Date(n.ts).getDay()]}, ${fmtDate(n.ts)} · ${fmtTime(n.ts)} Uhr${n.exportedAt?" · bereits exportiert":""}</p>
     <label>Text</label>
     <textarea id="edText">${esc(n.text)}</textarea>
-    <label>Kategorie</label>
+    <label>Art der Notiz</label>
+    <div id="edType"></div>
+    <label>Kategorie (Bereich)</label>
     <div class="chips" id="edChips"></div>
     <div class="mrow">
       <button class="btn danger" id="edDel">🗑️ Löschen</button>
       <button class="btn" id="edSave">Speichern</button>
     </div>`);
+  const typeEd = mountTypeEditor($("#edType"), { type:n.type, project:n.project, title:n.title, src:n.src });
   let cat = n.cat;
   const chips = $("#edChips");
   state.cats.forEach(c=>{
@@ -279,7 +416,10 @@ function editNote(id){
   $("#edSave").addEventListener("click", ()=>{
     const txt = $("#edText").value.trim();
     if(!txt){ toast("Text darf nicht leer sein"); return; }
+    const tf = typeEd.get();
+    if(!tf) return;
     n.text = txt; n.cat = cat;
+    n.type = tf.type; n.project = tf.project; n.title = tf.title; n.src = tf.src;
     save(); closeModal(); render(); toast("Gespeichert ✓");
   });
   $("#edDel").addEventListener("click", ()=>{
@@ -294,25 +434,67 @@ function weekNotes(ws){
   const from = ws.getTime(), to = from + 7*86400000;
   return state.notes.filter(n=>n.ts>=from && n.ts<to).sort((a,b)=>a.ts-b.ts);
 }
+function noteStamp(n){ return WD[new Date(n.ts).getDay()]+", "+fmtDate(n.ts)+", "+fmtTime(n.ts)+" Uhr"; }
+function isoDate(ts){ return dayKey(ts); }
 
 function buildReport(ws){
   const notes = weekNotes(ws);
   const we = new Date(ws.getTime()+6*86400000);
   const { week, year } = isoWeek(ws);
+  const byType = (t) => notes.filter(n=>n.type===t);
   let md = `# Zettelkasten – Wochenbericht KW ${week}/${year}\n\n`;
   md += `_${fmtDate(ws)}–${fmtDate(we)} · ${notes.length} Notiz${notes.length===1?"":"en"} · exportiert am ${fmtDate(Date.now())}_\n`;
-  state.cats.forEach(c=>{
-    const cn = notes.filter(n=>n.cat===c.id);
-    if(!cn.length) return;
-    md += `\n## ${c.emoji} ${c.name}\n`;
-    cn.forEach(n=>{
-      md += `\n### ${WD[new Date(n.ts).getDay()]}, ${fmtDate(n.ts)}, ${fmtTime(n.ts)} Uhr\n${n.text}\n`;
+
+  /* ⚡ Flüchtig */
+  const fleet = byType("fleeting");
+  if(fleet.length){
+    md += `\n## ⚡ Flüchtige Notizen\n\n_Bei der Inbox-Verarbeitung in die Bereiche verteilen oder verwerfen._\n`;
+    fleet.forEach(n=>{
+      const c = catOf(n.cat);
+      md += `\n### ${c.emoji} ${c.name} — ${noteStamp(n)}\n${n.text}\n`;
     });
-  });
-  const orphans = notes.filter(n=>!state.cats.some(c=>c.id===n.cat));
-  if(orphans.length){
-    md += `\n## ❓ Ohne Kategorie\n`;
-    orphans.forEach(n=>{ md += `\n### ${WD[new Date(n.ts).getDay()]}, ${fmtDate(n.ts)}, ${fmtTime(n.ts)} Uhr\n${n.text}\n`; });
+  }
+
+  /* 📁 Projekt */
+  const proj = byType("project");
+  if(proj.length){
+    md += `\n## 📁 Projektnotizen\n\n_Ziel: \`10 - Projekte\\<Projekt>\` — der jeweiligen Projektnotiz hinzufügen._\n`;
+    const groups = [...new Set(proj.map(n=>projName(n.project) || "Ohne Projekt"))];
+    groups.forEach(g=>{
+      md += `\n### Projekt: ${g}\n`;
+      proj.filter(n=>(projName(n.project) || "Ohne Projekt")===g).forEach(n=>{
+        const c = catOf(n.cat);
+        md += `\n**${noteStamp(n)} · ${c.emoji} ${c.name}**\n${n.text}\n`;
+      });
+    });
+  }
+
+  /* 💡 Ideen (dauerhaft) */
+  const ideas = byType("idea");
+  if(ideas.length){
+    md += `\n## 💡 Permanente Notizen (Ideen)\n\n_Ziel: eigene atomare Notiz im passenden Bereich (\`20 - Bereiche\`). Den Block je Idee direkt als Datei übernehmen._\n`;
+    ideas.forEach(n=>{
+      const c = catOf(n.cat);
+      md += `\n### 💡 ${n.title || "Ohne Titel"}\n\n`;
+      md += FENCE+"markdown\n";
+      md += `---\ntitel: ${n.title || ""}\ndatum: ${isoDate(n.ts)}\ntyp: idee\nbereich: ${c.name}\ntags: zettelkasten, idee\n---\n\n`;
+      md += `# 💡 ${n.title || ""}\n\n${n.text}\n`;
+      md += FENCE+"\n";
+    });
+  }
+
+  /* 📚 Lektüre (dauerhaft) */
+  const lits = byType("lit");
+  if(lits.length){
+    md += `\n## 📚 Literaturnotizen\n\n_Ziel: \`30 - Ressourcen\` (Format wie \`99 - Vorlagen\\Vorlage-Literatur.md\`). Notizen zur selben Quelle ggf. zusammenführen._\n`;
+    lits.forEach(n=>{
+      const c = catOf(n.cat), s = n.src || {};
+      md += `\n### 📚 ${srcLabel(s) || "Ohne Quelle"}\n\n`;
+      md += FENCE+"markdown\n";
+      md += `---\ntitel: ${s.titel || ""}\nautor: ${s.autor || ""}\njahr: ${s.jahr || ""}\nstelle: ${s.stelle || ""}\ndatum: ${isoDate(n.ts)}\ntyp: literatur\nbereich: ${c.name}\ntags: ressource, literatur, zettelkasten\n---\n\n`;
+      md += `# 📚 ${srcLabel(s)}\n\n## Notiz\n\n${n.text}\n`;
+      md += FENCE+"\n";
+    });
   }
   return { md, notes, week, year, we };
 }
@@ -348,9 +530,9 @@ function renderExport(){
   const notes = weekNotes(ws);
   const unexp = notes.filter(n=>!n.exportedAt).length;
   let stats = "";
-  state.cats.forEach(c=>{
-    const cnt = notes.filter(n=>n.cat===c.id).length;
-    if(cnt) stats += `<div class="statrow"><span>${c.emoji} ${esc(c.name)}</span><b>${cnt}</b></div>`;
+  TYPES.forEach(t=>{
+    const cnt = notes.filter(n=>n.type===t.id).length;
+    if(cnt) stats += `<div class="statrow"><span>${t.emoji} ${t.name}</span><b>${cnt}</b></div>`;
   });
   if(!stats) stats = `<p class="muted">Keine Notizen in dieser Woche.</p>`;
   $("#main").innerHTML = `
@@ -392,11 +574,26 @@ function renderMore(){
       ${c.id!=="sonstiges" ? `<button class="iconbtn" data-del="${c.id}" title="Löschen">🗑️</button>` : ""}
     </div>`;
   });
+  let prows = "";
+  state.projects.forEach(p=>{
+    const cnt = state.notes.filter(n=>n.project===p.id).length;
+    prows += `<div class="catrow">
+      <span>📁</span><span class="nm">${esc(p.name)}</span>
+      <span class="cnt">${cnt}</span>
+      <button class="iconbtn" data-pedit="${p.id}" title="Bearbeiten">✏️</button>
+      <button class="iconbtn" data-pdel="${p.id}" title="Löschen">🗑️</button>
+    </div>`;
+  });
   $("#main").innerHTML = `
-    <h2>Kategorien</h2>
+    <h2>Kategorien (Bereiche)</h2>
     <div class="card">
       ${rows}
       <button class="btn sec wide" id="catAdd">+ Kategorie hinzufügen</button>
+    </div>
+    <h2>Projekte</h2>
+    <div class="card">
+      ${prows || '<p class="muted">Noch keine Projekte.</p>'}
+      <button class="btn sec wide" id="projAdd">+ Projekt hinzufügen</button>
     </div>
     <h2>Datensicherung</h2>
     <div class="card">
@@ -408,8 +605,11 @@ function renderMore(){
     </div>
     <p class="muted" style="text-align:center">Zettelkasten · ${state.notes.length} Notizen</p>`;
   $("#catAdd").addEventListener("click", ()=>editCat(null));
+  $("#projAdd").addEventListener("click", ()=>editProj(null));
   $("#main").querySelectorAll("[data-edit]").forEach(b=>b.addEventListener("click", ()=>editCat(b.dataset.edit)));
   $("#main").querySelectorAll("[data-del]").forEach(b=>b.addEventListener("click", ()=>delCat(b.dataset.del)));
+  $("#main").querySelectorAll("[data-pedit]").forEach(b=>b.addEventListener("click", ()=>editProj(b.dataset.pedit)));
+  $("#main").querySelectorAll("[data-pdel]").forEach(b=>b.addEventListener("click", ()=>delProj(b.dataset.pdel)));
   $("#bakExp").addEventListener("click", ()=>{
     const blob = new Blob([JSON.stringify(state,null,2)], { type:"application/json" });
     const a = document.createElement("a");
@@ -428,7 +628,8 @@ function renderMore(){
         const s = JSON.parse(r.result);
         if(!Array.isArray(s.cats) || !Array.isArray(s.notes)) throw new Error();
         if(!confirm(`Backup mit ${s.notes.length} Notizen importieren? Aktuelle Daten werden ersetzt.`)) return;
-        state = s; save(); render(); toast("Backup importiert ✓");
+        localStorage.setItem(KEY, JSON.stringify(s));
+        state = load(); save(); render(); toast("Backup importiert ✓");
       }catch(err){ toast("Ungültige Backup-Datei"); }
     };
     r.readAsText(f);
@@ -436,8 +637,8 @@ function renderMore(){
   $("#wipe").addEventListener("click", ()=>{
     if(!confirm("Wirklich ALLE Notizen und Einstellungen löschen?")) return;
     if(!confirm("Ganz sicher? Das kann nicht rückgängig gemacht werden.")) return;
-    state = { cats: structuredClone(DEFAULT_CATS), notes: [], lastCat: "sonstiges" };
-    save(); render(); toast("Alle Daten gelöscht");
+    localStorage.removeItem(KEY);
+    state = load(); save(); render(); toast("Alle Daten gelöscht");
   });
 }
 
@@ -472,6 +673,36 @@ function delCat(id){
   state.cats = state.cats.filter(x=>x.id!==id);
   if(state.lastCat===id) state.lastCat = "sonstiges";
   save(); render(); toast("Kategorie gelöscht");
+}
+
+function editProj(id){
+  const p = id ? state.projects.find(x=>x.id===id) : null;
+  openModal(`
+    <h3>${p ? "Projekt bearbeiten" : "Neues Projekt"}</h3>
+    <label>Name</label>
+    <input type="text" id="projName" value="${p?esc(p.name):""}" placeholder="z.B. Gartenhaus">
+    <div class="mrow">
+      <button class="btn ghost" id="projCancel">Abbrechen</button>
+      <button class="btn" id="projSave">Speichern</button>
+    </div>`);
+  $("#projCancel").addEventListener("click", closeModal);
+  $("#projSave").addEventListener("click", ()=>{
+    const name = $("#projName").value.trim();
+    if(!name){ toast("Bitte einen Namen eingeben"); return; }
+    if(p) p.name = name;
+    else state.projects.push({ id: "p"+Date.now().toString(36), name });
+    save(); closeModal(); render(); toast("Projekt gespeichert ✓");
+  });
+}
+
+function delProj(id){
+  const p = state.projects.find(x=>x.id===id);
+  const cnt = state.notes.filter(n=>n.project===id).length;
+  if(!confirm(`Projekt „${p.name}" löschen?${cnt?` ${cnt} Notiz${cnt===1?"":"en"} behalten den Typ, aber ohne Projektzuordnung.`:""}`)) return;
+  state.notes.forEach(n=>{ if(n.project===id) n.project = null; });
+  state.projects = state.projects.filter(x=>x.id!==id);
+  if(state.lastProject===id) state.lastProject = state.projects.length ? state.projects[0].id : null;
+  save(); render(); toast("Projekt gelöscht");
 }
 
 /* ---------- Modal ---------- */
