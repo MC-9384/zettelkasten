@@ -133,6 +133,12 @@ const TYPES = [
   { id:"idea",     emoji:"💡", name:"Idee" },
   { id:"lit",      emoji:"📚", name:"Lektüre" }
 ];
+/* Ziel wird bei jeder Notiz manuell gewählt; es bestimmt die möglichen Arten */
+const DESTS = [
+  { id:"zk", emoji:"🗃️", name:"Zettelkasten",  types:["idea","lit"] },
+  { id:"sb", emoji:"🧠", name:"Second Brain", types:["fleeting","project"] }
+];
+const DEFAULT_THEMES = ["Führen","Denken und Entscheiden","Haltung und Erfolg","Lernen und Expertise"];
 const FENCE = "```";
 
 let state = load();
@@ -148,7 +154,12 @@ function load(){
   if(!Array.isArray(s.projects)) s.projects = structuredClone(DEFAULT_PROJECTS);
   if(!s.lastSrc) s.lastSrc = { autor:"", titel:"", jahr:"", stelle:"" };
   if(!s.lastProject) s.lastProject = s.projects.length ? s.projects[0].id : null;
-  s.notes.forEach(n=>{ if(!n.type) n.type = "fleeting"; });
+  if(!Array.isArray(s.themes)) s.themes = DEFAULT_THEMES.slice();
+  /* Ältere Notizen ohne Ziel: Ideen & Lektüre → Zettelkasten, Rest → Second Brain */
+  s.notes.forEach(n=>{
+    if(!n.type) n.type = "fleeting";
+    if(!n.dest) n.dest = (n.type==="idea" || n.type==="lit") ? "zk" : "sb";
+  });
   return s;
 }
 function save(){ localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -161,6 +172,8 @@ function fmtDate(ts){ const d=new Date(ts); return String(d.getDate()).padStart(
 function fmtTime(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
 function dayKey(ts){ const d=new Date(ts); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function catOf(id){ return state.cats.find(c=>c.id===id) || { id:"?", emoji:"❓", name:"Unbekannt" }; }
+function destOf(id){ return DESTS.find(d=>d.id===id) || DESTS[1]; }
+function typeLabel(t){ return t.id==="idea" ? "Zettel" : t.name; }
 function typeOf(id){ return TYPES.find(t=>t.id===id) || TYPES[0]; }
 function projName(id){ const p = state.projects.find(x=>x.id===id); return p ? p.name : null; }
 function srcLabel(src){
@@ -188,42 +201,54 @@ function isoWeek(d){
   return { week: 1 + Math.round(((x-jan4)/86400000 - 3 + ((jan4.getUTCDay()+6)%7))/7), year: x.getUTCFullYear() };
 }
 
-/* ---------- Typ-Editor (Erfassen + Bearbeiten) ---------- */
-/* Rendert Typ-Chips + typabhängige Felder in einen Container.
-   init = {type, project, title, src}; liefert get() mit Validierung (null bei Fehler). */
-function mountTypeEditor(host, init){
+/* ---------- Editor (Erfassen + Bearbeiten) ---------- */
+/* Erst das Ziel, dann Art und passende Felder.
+   init = Notiz oder Vorbelegung; liefert get() mit Validierung (null bei Fehler). */
+function mountEditor(host, init){
   const cur = {
-    type: init.type || "fleeting",
+    dest: init.dest || null,
+    type: init.type || null,
     project: init.project || state.lastProject,
+    cat: init.cat || state.lastCat,
     title: init.title || "",
+    theme: init.theme || "",
+    link: init.link || "",
     src: Object.assign({ autor:"", titel:"", jahr:"", stelle:"" }, init.src || {})
   };
-  host.innerHTML = `<div class="chips" data-tchips></div><div data-tfields></div>`;
-  const chipsEl = host.querySelector("[data-tchips]");
-  const fieldsEl = host.querySelector("[data-tfields]");
+  host.innerHTML = `<label>Wohin gehört die Notiz? *</label><div class="row2" data-dchips></div><div data-dfields></div>`;
+  const destEl = host.querySelector("[data-dchips]");
+  const body = host.querySelector("[data-dfields]");
 
   function syncInputs(){
-    const t = fieldsEl.querySelector("[data-f=title]");
-    if(t) cur.title = t.value;
-    ["autor","titel","jahr","stelle"].forEach(k=>{
-      const el = fieldsEl.querySelector("[data-f=src-"+k+"]");
-      if(el) cur.src[k] = el.value;
+    const read = (f)=>body.querySelector("[data-f="+f+"]");
+    if(read("title")) cur.title = read("title").value;
+    if(read("link")) cur.link = read("link").value;
+    ["autor","titel","jahr","stelle"].forEach(k=>{ if(read("src-"+k)) cur.src[k] = read("src-"+k).value; });
+  }
+  function chipRow(box, items, active, onPick){
+    items.forEach(it=>{
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (it.cls?" "+it.cls:"") + (active===it.id ? " on" : "");
+      b.textContent = it.label;
+      b.addEventListener("click", ()=>{
+        box.querySelectorAll(".chip").forEach(x=>x.classList.remove("on"));
+        b.classList.add("on");
+        onPick(it.id);
+      });
+      box.appendChild(b);
     });
   }
-  function renderFields(){
-    if(cur.type==="project"){
-      let chips = state.projects.map(p=>
-        `<button class="chip ${cur.project===p.id?"on":""}" data-p="${p.id}">📁 ${esc(p.name)}</button>`).join("");
-      fieldsEl.innerHTML = `<label>Projekt</label><div class="chips">${chips || '<span class="muted">Keine Projekte angelegt – unter „Mehr" hinzufügen.</span>'}</div>`;
-      fieldsEl.querySelectorAll("[data-p]").forEach(b=>b.addEventListener("click", ()=>{
-        cur.project = b.dataset.p;
-        fieldsEl.querySelectorAll("[data-p]").forEach(x=>x.classList.toggle("on", x.dataset.p===cur.project));
-      }));
-    } else if(cur.type==="idea"){
-      fieldsEl.innerHTML = `<label>Titel der Idee *</label>
-        <input type="text" data-f="title" value="${esc(cur.title)}" placeholder="z.B. Kreatives Aufwärmen mit Zonenspielen">`;
+  function renderBody(){
+    if(!cur.dest){ body.innerHTML = `<p class="muted" style="margin-top:8px">Zettelkasten = eigener Gedanke oder Literatur. Second Brain = alles Organisatorische.</p>`; return; }
+    const types = destOf(cur.dest).types;
+    if(!types.includes(cur.type)) cur.type = types[0];
+    let html = `<label>Art</label><div class="chips" data-tchips></div>`;
+    if(cur.type==="idea"){
+      html += `<label>Titel als Aussage *</label>
+        <input type="text" data-f="title" value="${esc(cur.title)}" placeholder="z.B. Führung auf Zeit braucht schnelle Klarheit">`;
     } else if(cur.type==="lit"){
-      fieldsEl.innerHTML = `
+      html += `
         <label>Titel / Quelle *</label>
         <input type="text" data-f="src-titel" value="${esc(cur.src.titel)}" placeholder="z.B. Das Zettelkasten-Prinzip">
         <div class="row2">
@@ -232,32 +257,47 @@ function mountTypeEditor(host, init){
         </div>
         <label>Seite / Kapitel</label>
         <input type="text" data-f="src-stelle" value="${esc(cur.src.stelle)}" placeholder="z.B. S. 42 oder Kap. 3">`;
-    } else {
-      fieldsEl.innerHTML = "";
+    } else if(cur.type==="project"){
+      html += `<label>Projekt</label><div class="chips" data-pchips></div>`;
     }
+    if(cur.dest==="zk"){
+      const titles = [...new Set(state.notes.filter(n=>n.dest==="zk" && n.title).map(n=>n.title))];
+      html += `<label>Thema</label><div class="chips" data-thchips></div>
+        <label>Welchem Zettel hilft oder widerspricht das?</label>
+        <input type="text" data-f="link" list="zkTitles" value="${esc(cur.link)}" placeholder="Titel des Zettels (optional)">
+        <datalist id="zkTitles">${titles.map(t=>`<option value="${esc(t)}">`).join("")}</datalist>`;
+    } else {
+      html += `<label>Bereich</label><div class="chips" data-cchips></div>`;
+    }
+    body.innerHTML = html;
+    const q = (sel)=>body.querySelector(sel);
+    chipRow(q("[data-tchips]"), TYPES.filter(t=>types.includes(t.id)).map(t=>({ id:t.id, label:t.emoji+" "+typeLabel(t), cls:"type" })),
+      cur.type, id=>{ syncInputs(); cur.type = id; renderBody(); });
+    if(q("[data-pchips]")){
+      if(!state.projects.length) q("[data-pchips]").innerHTML = '<span class="muted">Keine Projekte angelegt – unter „Mehr" hinzufügen.</span>';
+      chipRow(q("[data-pchips]"), state.projects.map(p=>({ id:p.id, label:"📁 "+p.name })), cur.project, id=>cur.project=id);
+    }
+    if(q("[data-thchips]")) chipRow(q("[data-thchips]"),
+      [{ id:"", label:"offen" }, ...state.themes.map(t=>({ id:t, label:t }))], cur.theme, id=>cur.theme=id);
+    if(q("[data-cchips]")) chipRow(q("[data-cchips]"), state.cats.map(c=>({ id:c.id, label:c.emoji+" "+c.name })), cur.cat, id=>cur.cat=id);
   }
-  TYPES.forEach(t=>{
-    const b = document.createElement("button");
-    b.className = "chip type" + (cur.type===t.id ? " on" : "");
-    b.textContent = t.emoji+" "+t.name;
-    b.addEventListener("click", ()=>{
-      syncInputs();
-      cur.type = t.id;
-      chipsEl.querySelectorAll(".chip").forEach(x=>x.classList.remove("on"));
-      b.classList.add("on");
-      renderFields();
-    });
-    chipsEl.appendChild(b);
-  });
-  renderFields();
+  chipRow(destEl, DESTS.map(d=>({ id:d.id, label:d.emoji+" "+d.name })), cur.dest,
+    id=>{ syncInputs(); cur.dest = id; renderBody(); });
+  renderBody();
 
   return { get(){
     syncInputs();
-    if(cur.type==="idea" && !cur.title.trim()){ toast("Bitte einen Titel für die Idee eingeben"); return null; }
+    if(!cur.dest){ toast("Zettelkasten oder Second Brain?"); return null; }
+    if(cur.type==="idea" && !cur.title.trim()){ toast("Bitte einen Titel als Aussage eingeben"); return null; }
     if(cur.type==="lit" && !cur.src.titel.trim()){ toast("Bitte Titel/Quelle angeben"); return null; }
     if(cur.type==="project" && !cur.project){ toast("Bitte ein Projekt wählen"); return null; }
+    const zk = cur.dest==="zk";
     return {
+      dest: cur.dest,
       type: cur.type,
+      cat: zk ? null : (state.cats.some(c=>c.id===cur.cat) ? cur.cat : "sonstiges"),
+      theme: zk ? cur.theme : null,
+      link: zk ? cur.link.trim().replace(/^\[\[|\]\]$/g,"") : null,
       project: cur.type==="project" ? cur.project : null,
       title: cur.type==="idea" ? cur.title.trim() : null,
       src: cur.type==="lit" ? {
@@ -273,6 +313,7 @@ let view = "capture";
 let exportWeekStart = weekStart(new Date());
 let noteFilter = "all";
 let typeFilter = "all";
+let destFilter = "all";
 
 document.querySelectorAll("#nav button").forEach(b=>{
   b.addEventListener("click", ()=>{ view=b.dataset.v; render(); });
@@ -293,41 +334,26 @@ function renderCapture(){
     <div class="card">
       <label>Neue Notiz</label>
       <textarea id="capText" placeholder="Gedanke, Idee, Beobachtung …" autofocus></textarea>
-      <label>Art der Notiz</label>
-      <div id="capType"></div>
-      <label>Kategorie (Bereich)</label>
-      <div class="chips" id="capChips"></div>
+      <div id="capEd"></div>
       <button class="btn wide" id="capSave">💾 Notiz speichern</button>
     </div>
     <p class="muted" style="text-align:center">${today} Notiz${today===1?"":"en"} heute · ${state.notes.length} insgesamt</p>`;
-  /* Typ startet immer bei „Flüchtig"; letzte Quelle & letztes Projekt bleiben vorbelegt */
-  const typeEd = mountTypeEditor($("#capType"), { type:"fleeting", project:state.lastProject, src:state.lastSrc });
-  const chips = $("#capChips");
-  state.cats.forEach(c=>{
-    const b = document.createElement("button");
-    b.className = "chip" + (state.lastCat===c.id ? " on" : "");
-    b.textContent = c.emoji+" "+c.name;
-    b.addEventListener("click", ()=>{
-      state.lastCat = c.id;
-      chips.querySelectorAll(".chip").forEach(x=>x.classList.remove("on"));
-      b.classList.add("on");
-    });
-    chips.appendChild(b);
-  });
+  /* Ziel ist bewusst nie vorbelegt; letzte Quelle, Projekt & Bereich bleiben erhalten */
+  const ed = mountEditor($("#capEd"), { src:state.lastSrc });
   $("#capSave").addEventListener("click", ()=>{
     const txt = $("#capText").value.trim();
     if(!txt){ toast("Bitte erst etwas schreiben"); return; }
-    const tf = typeEd.get();
+    const tf = ed.get();
     if(!tf) return;
-    if(!state.cats.some(c=>c.id===state.lastCat)) state.lastCat = state.cats[0].id;
     state.notes.push(Object.assign({
       id: Date.now()+"-"+Math.random().toString(36).slice(2,7),
-      text: txt, cat: state.lastCat, ts: Date.now(), exportedAt: null
+      text: txt, ts: Date.now(), exportedAt: null
     }, tf));
+    if(tf.cat) state.lastCat = tf.cat;
     if(tf.src) state.lastSrc = Object.assign({}, tf.src);
     if(tf.project) state.lastProject = tf.project;
     save();
-    toast(typeOf(tf.type).emoji+" Notiz gespeichert ✓");
+    toast(destOf(tf.dest).emoji+" Gespeichert für "+destOf(tf.dest).name);
     render();
   });
 }
@@ -335,9 +361,11 @@ function renderCapture(){
 /* ---------- Notizen ---------- */
 function renderNotes(){
   const m = $("#main");
-  let html = `<div class="chips" id="typeChips" style="margin-bottom:8px"></div>
+  let html = `<div class="chips" id="destChips" style="margin-bottom:8px"></div>
+    <div class="chips" id="typeChips" style="margin-bottom:8px"></div>
     <div class="chips" id="noteChips" style="margin-bottom:6px"></div>`;
   const notes = state.notes
+    .filter(n=>destFilter==="all" || n.dest===destFilter)
     .filter(n=>noteFilter==="all" || n.cat===noteFilter)
     .filter(n=>typeFilter==="all" || n.type===typeFilter)
     .sort((a,b)=>b.ts-a.ts);
@@ -351,22 +379,30 @@ function renderNotes(){
       const lbl = dk===today ? "Heute" : dk===yest ? "Gestern" : WD[new Date(n.ts).getDay()]+", "+fmtDate(n.ts);
       html += `<div class="day">${lbl}</div>`;
     }
-    const c = catOf(n.cat), t = typeOf(n.type);
-    let meta = t.emoji+" "+t.name;
+    const t = typeOf(n.type), c = n.dest==="zk" ? null : catOf(n.cat);
+    const where = c ? c.emoji+" "+esc(c.name) : "🗃️ "+esc(n.theme || "Thema offen");
+    let meta = t.emoji+" "+typeLabel(t);
     if(n.type==="project" && projName(n.project)) meta = "📁 "+esc(projName(n.project));
     html += `<button class="note" data-id="${n.id}">
-      <span class="top"><span>${meta}</span><span class="cat">${c.emoji} ${esc(c.name)}</span><span>${fmtTime(n.ts)} Uhr</span>${n.exportedAt?'<span class="exp">✓</span>':""}</span>
+      <span class="top"><span>${meta}</span><span class="cat">${where}</span><span>${fmtTime(n.ts)} Uhr</span>${n.exportedAt?'<span class="exp">✓</span>':""}</span>
       ${n.type==="idea" && n.title ? `<span class="ttl">💡 ${esc(n.title)}</span>` : ""}
       ${n.type==="lit" && n.src ? `<span class="srcl">📚 ${esc(srcLabel(n.src))}</span>` : ""}
       <span class="txt">${esc(n.text)}</span>
     </button>`;
   });
   m.innerHTML = html;
+  [{id:"all",emoji:"🔎",name:"Beide"}, ...DESTS].forEach(d=>{
+    const b = document.createElement("button");
+    b.className = "chip" + (destFilter===d.id ? " on" : "");
+    b.textContent = d.emoji+" "+d.name;
+    b.addEventListener("click", ()=>{ destFilter=d.id; if(d.id==="zk") noteFilter="all"; render(); });
+    $("#destChips").appendChild(b);
+  });
   const tchips = $("#typeChips");
   [{id:"all",emoji:"🔎",name:"Alle Arten"}, ...TYPES].forEach(t=>{
     const b = document.createElement("button");
     b.className = "chip type" + (typeFilter===t.id ? " on" : "");
-    b.textContent = t.emoji+" "+t.name;
+    b.textContent = t.emoji+" "+typeLabel(t);
     b.addEventListener("click", ()=>{ typeFilter=t.id; render(); });
     tchips.appendChild(b);
   });
@@ -391,35 +427,18 @@ function editNote(id){
     <p class="muted">${WD[new Date(n.ts).getDay()]}, ${fmtDate(n.ts)} · ${fmtTime(n.ts)} Uhr${n.exportedAt?" · bereits exportiert":""}</p>
     <label>Text</label>
     <textarea id="edText">${esc(n.text)}</textarea>
-    <label>Art der Notiz</label>
-    <div id="edType"></div>
-    <label>Kategorie (Bereich)</label>
-    <div class="chips" id="edChips"></div>
+    <div id="edEd"></div>
     <div class="mrow">
       <button class="btn danger" id="edDel">🗑️ Löschen</button>
       <button class="btn" id="edSave">Speichern</button>
     </div>`);
-  const typeEd = mountTypeEditor($("#edType"), { type:n.type, project:n.project, title:n.title, src:n.src });
-  let cat = n.cat;
-  const chips = $("#edChips");
-  state.cats.forEach(c=>{
-    const b = document.createElement("button");
-    b.className = "chip" + (cat===c.id ? " on" : "");
-    b.textContent = c.emoji+" "+c.name;
-    b.addEventListener("click", ()=>{
-      cat = c.id;
-      chips.querySelectorAll(".chip").forEach(x=>x.classList.remove("on"));
-      b.classList.add("on");
-    });
-    chips.appendChild(b);
-  });
+  const ed = mountEditor($("#edEd"), n);
   $("#edSave").addEventListener("click", ()=>{
     const txt = $("#edText").value.trim();
     if(!txt){ toast("Text darf nicht leer sein"); return; }
-    const tf = typeEd.get();
+    const tf = ed.get();
     if(!tf) return;
-    n.text = txt; n.cat = cat;
-    n.type = tf.type; n.project = tf.project; n.title = tf.title; n.src = tf.src;
+    Object.assign(n, tf, { text: txt });
     save(); closeModal(); render(); toast("Gespeichert ✓");
   });
   $("#edDel").addEventListener("click", ()=>{
@@ -437,28 +456,53 @@ function weekNotes(ws){
 function noteStamp(n){ return WD[new Date(n.ts).getDay()]+", "+fmtDate(n.ts)+", "+fmtTime(n.ts)+" Uhr"; }
 function isoDate(ts){ return dayKey(ts); }
 
+function fileName(t){ return String(t).replace(/[\\/:*?"<>|#^\[\]]/g," ").replace(/\s+/g," ").trim(); }
+function zkExtras(n){ return (n.link ? `\nHilft/widerspricht: [[${n.link}]]\n` : ""); }
+
 function buildReport(ws){
   const notes = weekNotes(ws);
   const we = new Date(ws.getTime()+6*86400000);
   const { week, year } = isoWeek(ws);
-  const byType = (t) => notes.filter(n=>n.type===t);
+  const pick = (dest, type) => notes.filter(n=>n.dest===dest && n.type===type);
+  const zkCount = notes.filter(n=>n.dest==="zk").length;
   let md = `# Zettelkasten – Wochenbericht KW ${week}/${year}\n\n`;
-  md += `_${fmtDate(ws)}–${fmtDate(we)} · ${notes.length} Notiz${notes.length===1?"":"en"} · exportiert am ${fmtDate(Date.now())}_\n`;
+  md += `_${fmtDate(ws)}–${fmtDate(we)} · ${notes.length} Notiz${notes.length===1?"":"en"} (🗃️ ${zkCount} Zettelkasten, 🧠 ${notes.length-zkCount} Second Brain) · exportiert am ${fmtDate(Date.now())}_\n\n`;
+  md += `_Das Ziel jeder Notiz wurde beim Erfassen von Hand gewählt und ist verbindlich._\n`;
 
-  /* ⚡ Flüchtig */
-  const fleet = byType("fleeting");
+  const ideas = pick("zk","idea"), lits = pick("zk","lit");
+  if(ideas.length){
+    md += `\n## 🗃️ Zettelkasten – Zettel\n\n_Je Block eine Datei in \`Zettelkasten\\Zettel\`; in \`Zettelkasten – Start\` unter dem Thema verlinken ("offen" = passendes Thema vorschlagen)._\n`;
+    ideas.forEach(n=>{
+      md += `\n### Datei: ${fileName(n.title || "Ohne Titel")}.md · Thema: ${n.theme || "offen"}\n\n`;
+      md += FENCE+"markdown\n";
+      md += `---\ntitel: ${JSON.stringify(n.title || "")}\ndatum: ${isoDate(n.ts)}\ntyp: idee\ntags: zettelkasten, idee\n---\n\n`;
+      md += `# ${n.title || ""}\n\n${n.text}\n${zkExtras(n)}`;
+      md += FENCE+"\n";
+    });
+  }
+  if(lits.length){
+    md += `\n## 🗃️ Zettelkasten – Literatur\n\n_Ziel: \`Zettelkasten\\Literatur\`; Notizen zur selben Quelle zusammenführen; in \`Zettelkasten – Start\` unter dem Thema verlinken._\n`;
+    lits.forEach(n=>{
+      const s = n.src || {};
+      md += `\n### 📚 ${srcLabel(s) || "Ohne Quelle"} · Thema: ${n.theme || "offen"}\n\n`;
+      md += FENCE+"markdown\n";
+      md += `---\ntitel: ${JSON.stringify(s.titel || "")}\nautor: ${JSON.stringify(s.autor || "")}\njahr: ${s.jahr || ""}\nstelle: ${JSON.stringify(s.stelle || "")}\ndatum: ${isoDate(n.ts)}\ntyp: literatur\ntags: ressource, literatur, zettelkasten\n---\n\n`;
+      md += `# 📚 ${srcLabel(s)}\n\n## Notiz\n\n${n.text}\n${zkExtras(n)}`;
+      md += FENCE+"\n";
+    });
+  }
+
+  const fleet = pick("sb","fleeting");
   if(fleet.length){
-    md += `\n## ⚡ Flüchtige Notizen\n\n_Bei der Inbox-Verarbeitung in die Bereiche verteilen oder verwerfen._\n`;
+    md += `\n## 🧠 Second Brain – Flüchtige Notizen\n\n_In die Bereiche verteilen oder verwerfen. Nicht in den Zettelkasten._\n`;
     fleet.forEach(n=>{
       const c = catOf(n.cat);
       md += `\n### ${c.emoji} ${c.name} — ${noteStamp(n)}\n${n.text}\n`;
     });
   }
-
-  /* 📁 Projekt */
-  const proj = byType("project");
+  const proj = pick("sb","project");
   if(proj.length){
-    md += `\n## 📁 Projektnotizen\n\n_Ziel: \`10 - Projekte\\<Projekt>\` — der jeweiligen Projektnotiz hinzufügen._\n`;
+    md += `\n## 🧠 Second Brain – Projektnotizen\n\n_Ziel: \`10 - Projekte\\<Projekt>\` — der jeweiligen Projektnotiz hinzufügen._\n`;
     const groups = [...new Set(proj.map(n=>projName(n.project) || "Ohne Projekt"))];
     groups.forEach(g=>{
       md += `\n### Projekt: ${g}\n`;
@@ -466,34 +510,6 @@ function buildReport(ws){
         const c = catOf(n.cat);
         md += `\n**${noteStamp(n)} · ${c.emoji} ${c.name}**\n${n.text}\n`;
       });
-    });
-  }
-
-  /* 💡 Ideen (dauerhaft) */
-  const ideas = byType("idea");
-  if(ideas.length){
-    md += `\n## 💡 Permanente Notizen (Ideen)\n\n_Ziel: eigene atomare Notiz im passenden Bereich (\`20 - Bereiche\`). Den Block je Idee direkt als Datei übernehmen._\n`;
-    ideas.forEach(n=>{
-      const c = catOf(n.cat);
-      md += `\n### 💡 ${n.title || "Ohne Titel"}\n\n`;
-      md += FENCE+"markdown\n";
-      md += `---\ntitel: ${n.title || ""}\ndatum: ${isoDate(n.ts)}\ntyp: idee\nbereich: ${c.name}\ntags: zettelkasten, idee\n---\n\n`;
-      md += `# 💡 ${n.title || ""}\n\n${n.text}\n`;
-      md += FENCE+"\n";
-    });
-  }
-
-  /* 📚 Lektüre (dauerhaft) */
-  const lits = byType("lit");
-  if(lits.length){
-    md += `\n## 📚 Literaturnotizen\n\n_Ziel: \`30 - Ressourcen\` (Format wie \`99 - Vorlagen\\Vorlage-Literatur.md\`). Notizen zur selben Quelle ggf. zusammenführen._\n`;
-    lits.forEach(n=>{
-      const c = catOf(n.cat), s = n.src || {};
-      md += `\n### 📚 ${srcLabel(s) || "Ohne Quelle"}\n\n`;
-      md += FENCE+"markdown\n";
-      md += `---\ntitel: ${s.titel || ""}\nautor: ${s.autor || ""}\njahr: ${s.jahr || ""}\nstelle: ${s.stelle || ""}\ndatum: ${isoDate(n.ts)}\ntyp: literatur\nbereich: ${c.name}\ntags: ressource, literatur, zettelkasten\n---\n\n`;
-      md += `# 📚 ${srcLabel(s)}\n\n## Notiz\n\n${n.text}\n`;
-      md += FENCE+"\n";
     });
   }
   return { md, notes, week, year, we };
@@ -530,9 +546,9 @@ function renderExport(){
   const notes = weekNotes(ws);
   const unexp = notes.filter(n=>!n.exportedAt).length;
   let stats = "";
-  TYPES.forEach(t=>{
-    const cnt = notes.filter(n=>n.type===t.id).length;
-    if(cnt) stats += `<div class="statrow"><span>${t.emoji} ${t.name}</span><b>${cnt}</b></div>`;
+  DESTS.forEach(d=>{
+    const cnt = notes.filter(n=>n.dest===d.id).length;
+    if(cnt) stats += `<div class="statrow"><span>${d.emoji} ${d.name}</span><b>${cnt}</b></div>`;
   });
   if(!stats) stats = `<p class="muted">Keine Notizen in dieser Woche.</p>`;
   $("#main").innerHTML = `
@@ -550,7 +566,7 @@ function renderExport(){
       <button class="btn sec wide" id="prevBtn" ${notes.length?"":"disabled"}>Vorschau anzeigen</button>
       <div id="prevBox"></div>
     </div>
-    <p class="muted" style="text-align:center">Die MD-Datei in <b>00 - Inbox</b> des Second Brain legen –<br>die Inbox-Verarbeitung verteilt die Notizen in die Bereiche.</p>`;
+    <p class="muted" style="text-align:center">Die MD-Datei in <b>00 - Inbox</b> des Second Brain legen –<br>die Inbox-Verarbeitung legt jede Notiz am gewählten Ziel ab.</p>`;
   $("#wPrev").addEventListener("click", ()=>{ exportWeekStart = new Date(ws.getTime()-7*86400000); render(); });
   $("#wNext").addEventListener("click", ()=>{ exportWeekStart = new Date(ws.getTime()+7*86400000); render(); });
   $("#expBtn").addEventListener("click", exportReport);
@@ -595,6 +611,11 @@ function renderMore(){
       ${prows || '<p class="muted">Noch keine Projekte.</p>'}
       <button class="btn sec wide" id="projAdd">+ Projekt hinzufügen</button>
     </div>
+    <h2>Zettelkasten-Themen</h2>
+    <div class="card">
+      ${state.themes.map((t,i)=>`<div class="catrow"><span>🗃️</span><span class="nm">${esc(t)}</span><button class="iconbtn" data-thdel="${i}" title="Löschen">🗑️</button></div>`).join("") || '<p class="muted">Noch keine Themen.</p>'}
+      <button class="btn sec wide" id="themeAdd">+ Thema hinzufügen</button>
+    </div>
     <h2>Datensicherung</h2>
     <div class="card">
       <p class="muted">Alle Daten liegen nur lokal auf diesem Gerät.</p>
@@ -606,6 +627,16 @@ function renderMore(){
     <p class="muted" style="text-align:center">Zettelkasten · ${state.notes.length} Notizen</p>`;
   $("#catAdd").addEventListener("click", ()=>editCat(null));
   $("#projAdd").addEventListener("click", ()=>editProj(null));
+  $("#themeAdd").addEventListener("click", ()=>{
+    const name = (prompt("Name des Themas") || "").trim();
+    if(!name || state.themes.includes(name)) return;
+    state.themes.push(name); save(); render(); toast("Thema gespeichert ✓");
+  });
+  $("#main").querySelectorAll("[data-thdel]").forEach(b=>b.addEventListener("click", ()=>{
+    const i = Number(b.dataset.thdel);
+    if(!confirm(`Thema „${state.themes[i]}" löschen? Vorhandene Notizen behalten es.`)) return;
+    state.themes.splice(i,1); save(); render();
+  }));
   $("#main").querySelectorAll("[data-edit]").forEach(b=>b.addEventListener("click", ()=>editCat(b.dataset.edit)));
   $("#main").querySelectorAll("[data-del]").forEach(b=>b.addEventListener("click", ()=>delCat(b.dataset.del)));
   $("#main").querySelectorAll("[data-pedit]").forEach(b=>b.addEventListener("click", ()=>editProj(b.dataset.pedit)));
